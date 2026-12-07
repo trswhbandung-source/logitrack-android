@@ -1,0 +1,56 @@
+name: Build Android APK (Background GPS)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Setup Capacitor & Background Geolocation
+        run: |
+          rm -rf android www package.json package-lock.json capacitor.config.json
+          mkdir -p www
+          echo "<h1>LogiTrack Maps</h1>" > www/index.html
+          npm init -y
+          npm install --no-audit --no-fund @capacitor/core@5.7.8 @capacitor/cli@5.7.8 @capacitor/android@5.7.8 @capacitor-community/background-geolocation@1.2.26
+          npx cap init "LogiTrack Maps" "com.trsbdg.logitrack" --web-dir=www
+          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync("capacitor.config.json")); c.server={url:"https://trsbdg-ct.rf.gd/",cleartext:true}; c.android={useLegacyBridge:true}; fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2));'
+          npx cap add android
+      - name: Inject Background Location Permissions
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            const perms = [
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.ACCESS_BACKGROUND_LOCATION",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_LOCATION"
+            ].map(x => `<uses-permission android:name="${x}" />`).join("\n    ");
+            xml = xml.replace("<application", perms + "\n    <application");
+            fs.writeFileSync(p, xml, "utf8");
+          '
+          npx cap sync android
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LogiTrack-Maps-BackgroundGPS-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
